@@ -1,45 +1,6 @@
 """Unconditional DDPM diffusion prior for MNIST — the prior for Diffusion
 Posterior Sampling (DPS, Chung et al. 2022).
 
-This is the *measurement-agnostic* half of the next-round pipeline. Exactly like
-the GAN (trained once on MNIST, then reused by CSGM at inversion time), this
-model learns p(x) over MNIST digit images and knows nothing about the ERT
-forward operator or the measurement noise. The inverse problem — sampling from
-p(x | y) for a noisy measurement y — is solved separately in the DPS sampler,
-which reuses this frozen score model plus the `ert2d` forward operator. See
-DIFFUSION.md for the full problem framing.
-
-Why a diffusion prior over the GAN prior:
-  * DPS is built for *noisy* inverse problems. The next round adds extra noise +
-    spatial shifts; DPS's likelihood step ½‖y − F(x̂₀)‖²/σ_y² folds the noise
-    level in directly, instead of CSGM's "trust the lowest misfit" heuristic.
-  * No 50-restart basin lottery: posterior sampling explores modes by
-    construction (each reverse trajectory is a fresh posterior sample), so we
-    can draw several and select / average rather than hoping one of 50 random
-    z-inits lands in the right basin.
-  * The score model is a full-dimensional prior, not a 64-D latent manifold, so
-    it doesn't have CSGM's "stroke patterns G_θ literally can't produce" gap.
-
-Design choices (DDPM, Ho et al. 2020 + Nichol & Dhariwal 2021):
-  * ε-prediction U-Net, cosine β-schedule, T=1000.
-  * Data scaled to [−1, 1] for the diffusion process (DDPM assumes roughly
-    zero-mean symmetric data). img∈[0,1] ↔ x=2·img−1. The DPS sampler converts
-    back via img=(x̂₀+1)/2 before σ = σ_bg + img. This convention is recorded
-    in the checkpoint payload so the inversion code stays consistent.
-  * EMA of the weights (decay 0.9999) — standard for DDPM sample quality; the
-    EMA copy is what we checkpoint for sampling/inversion.
-  * On-the-fly affine augmentation (rot ±10°, trans ±2px), via the inlined
-    `_affine_augment` recipe. This anticipates the next round's spatial
-    shifts so the prior already covers translated digits.
-
-Hygiene:
-  * Fixed seed for everything (torch + numpy + per-eval RNG).
-  * Held-out validation: MNIST test split, val loss measured on a FIXED set of
-    (t, noise) draws so the number is comparable across steps despite the
-    Monte-Carlo nature of the loss.
-  * Per-step train/val loss logged to a timestamped CSV; loss curve at the end.
-  * Interim EMA checkpoints + DDIM sample grids every ckpt_every steps.
-
 Train:  python diffusion.py train  [--epochs N] [--no-augment]
 Sample: python diffusion.py sample [--ckpt path] [--ddim-steps 100]
 Sanity: python diffusion.py sanity
@@ -270,10 +231,7 @@ class UNet(nn.Module):
         skips = [h]
         for m in self.downs:
             h = m(h, temb)
-            if isinstance(m, ResBlock):
-                skips.append(h)
-            else:  # Downsample also pushes a skip to balance the up path
-                skips.append(h)
+            skips.append(h)  # ResBlock and Downsample both push a skip (up path pops one per block)
         h = self.mid1(h, temb)
         h = self.mid2(h, temb)
         for m in self.ups:
