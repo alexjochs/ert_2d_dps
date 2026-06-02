@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Large model checkpoints, generated outputs, run logs
+python/checkpoints/
+python/outputs/
+python/logs/
+
+# Datasets and binary data/artifacts
+MNIST Data/
+*.mat
+*.pptx
