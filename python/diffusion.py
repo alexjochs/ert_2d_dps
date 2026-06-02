@@ -28,8 +28,8 @@ Design choices (DDPM, Ho et al. 2020 + Nichol & Dhariwal 2021):
     in the checkpoint payload so the inversion code stays consistent.
   * EMA of the weights (decay 0.9999) — standard for DDPM sample quality; the
     EMA copy is what we checkpoint for sampling/inversion.
-  * On-the-fly affine augmentation (rot ±10°, trans ±2px), the SAME recipe as
-    the aug500 GAN (gan_continue.py). This anticipates the next round's spatial
+  * On-the-fly affine augmentation (rot ±10°, trans ±2px), via the inlined
+    `_affine_augment` recipe. This anticipates the next round's spatial
     shifts so the prior already covers translated digits.
 
 Hygiene:
@@ -61,7 +61,39 @@ import torch.nn.functional as F
 
 from mnist import _load_mnist
 from vae import pick_device
-from gan_continue import _affine_augment   # reuse the aug500 augmentation recipe
+
+
+def _affine_augment(
+    x: torch.Tensor,
+    max_rot_deg: float = 10.0,
+    max_trans_px: float = 2.0,
+) -> torch.Tensor:
+    """Apply random rotation + translation to a batch of images.
+
+    x: (B, 1, 28, 28). Returns same shape, with each sample independently
+    rotated by U[-max_rot, max_rot] degrees and translated by integer-ish
+    pixel offsets in U[-max_trans, max_trans]. Uses bilinear sampling.
+
+    Background-fill is zero, which matches MNIST's black background. (This is
+    the aug500 augmentation recipe, previously shared with the GAN training.)
+    """
+    b, _, h, w = x.shape
+    device = x.device
+    rot = (torch.rand(b, device=device) * 2 - 1) * (max_rot_deg * math.pi / 180.0)
+    # affine_grid expects translations normalized to [-1, 1] across the image
+    tx = (torch.rand(b, device=device) * 2 - 1) * (2 * max_trans_px / w)
+    ty = (torch.rand(b, device=device) * 2 - 1) * (2 * max_trans_px / h)
+    cos = torch.cos(rot)
+    sin = torch.sin(rot)
+    theta = torch.zeros(b, 2, 3, device=device)
+    theta[:, 0, 0] = cos
+    theta[:, 0, 1] = -sin
+    theta[:, 0, 2] = tx
+    theta[:, 1, 0] = sin
+    theta[:, 1, 1] = cos
+    theta[:, 1, 2] = ty
+    grid = F.affine_grid(theta, x.size(), align_corners=False)
+    return F.grid_sample(x, grid, mode="bilinear", padding_mode="zeros", align_corners=False)
 
 
 HERE = Path(__file__).resolve().parent
@@ -341,9 +373,8 @@ def _to_tensor(images: np.ndarray) -> torch.Tensor:
 
 def _train_loader(images: torch.Tensor, batch_size: int, device,
                   augment: bool, max_rot_deg: float, max_trans_px: float):
-    """Infinite shuffling loader. Augmentation runs in [0,1] space (matching
-    gan_continue, whose zero-fill assumes a black background) then rescales to
-    [−1, 1]."""
+    """Infinite shuffling loader. Augmentation runs in [0,1] space (the
+    zero-fill assumes a black background) then rescales to [−1, 1]."""
     n = images.shape[0]
     while True:
         idx = torch.randperm(n)
