@@ -11,8 +11,6 @@
 #         MAX_HOURS=12 ./run_diffusion_training.sh
 #         CLEAN=1 ./run_diffusion_training.sh     # clean upright prior (no aug),
 #                                                 # → checkpoints/ddpm_mnist_clean*.pt
-#                                                 # pose handled at inversion time
-#                                                 # (dps_inversion --estimate-pose)
 #
 # Stop it:  pkill -f "diffusion.py train"   (then also kill this wrapper if needed)
 

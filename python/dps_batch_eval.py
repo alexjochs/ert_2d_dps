@@ -78,7 +78,7 @@ def _process_one(args):
         sy = noise_std * float(np.sqrt((y_clean ** 2).mean()))
         y = y_clean + rng.normal(0, sy, size=y_clean.shape)
 
-    recons, misfits, _hist, _pose = dps_sample_batch(
+    recons, misfits, _hist = dps_sample_batch(
         model, diff, P, y, sigma_bg=sigma_bg, n_steps=n_steps,
         zeta=zeta, eta=eta, n_samples=n_samples, seed=rng_seed,
     )
